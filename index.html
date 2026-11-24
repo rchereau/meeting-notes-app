@@ -157,7 +157,12 @@ svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke
 .content ul,.content ol{padding-left:1.4em;margin:0 0 .8em}
 .content li{margin:.15em 0}
 .content blockquote{margin:.8em 0;padding:.2em 0 .2em 14px;border-left:3px solid var(--accent);color:var(--muted)}
-.content a{color:var(--accent)}
+.content a{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+.linktip{position:fixed;z-index:36;display:none;align-items:center;gap:8px;max-width:min(420px,calc(100vw - 16px));padding:5px 10px;border-radius:9px;background:var(--ink);color:var(--bg);box-shadow:var(--shadow);font-size:12px}
+.linktip.on{display:flex}
+.content.ctrl a{cursor:pointer}
+.linktip a{color:var(--bg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:underline}
+.linktip span{opacity:.6;white-space:nowrap}
 .content code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;background:var(--line-2);padding:1px 5px;border-radius:5px}
 .content table{border-collapse:collapse;margin:.8em 0;width:100%}
 .content td,.content th{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
@@ -174,6 +179,23 @@ svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke
 .imgbar button{border:0;background:none;color:var(--bg);font-size:12px;font-weight:600;padding:5px 9px;border-radius:7px;white-space:nowrap}
 .imgbar button:hover,.imgbar button.on{background:color-mix(in srgb,var(--bg) 24%,transparent)}
 .imgbar .pct{color:var(--bg);opacity:.7;font-size:12px;padding:0 6px 0 4px;min-width:38px;text-align:right;font-variant-numeric:tabular-nums}
+/* image editor */
+#imgDlg{width:min(820px,calc(100vw - 32px))}
+.ie-stage{display:flex;justify-content:center;align-items:center;padding:12px;min-height:200px;background:var(--panel);margin:0 24px;border-radius:12px}
+.ie-wrap{position:relative;line-height:0;overflow:hidden;touch-action:none;user-select:none}
+.ie-wrap canvas{display:block;max-width:100%}
+.ie-crop{position:absolute;box-shadow:0 0 0 9999px rgba(0,0,0,.5);outline:1.5px solid #fff;cursor:move;touch-action:none}
+.ie-crop i{position:absolute;width:16px;height:16px;background:#fff;border:2px solid var(--accent);border-radius:3px;margin:-8px 0 0 -8px}
+.ie-crop i[data-h="nw"]{left:0;top:0;cursor:nwse-resize}.ie-crop i[data-h="ne"]{left:100%;top:0;cursor:nesw-resize}
+.ie-crop i[data-h="sw"]{left:0;top:100%;cursor:nesw-resize}.ie-crop i[data-h="se"]{left:100%;top:100%;cursor:nwse-resize}
+.ie-crop i[data-h="n"]{left:50%;top:0;cursor:ns-resize}.ie-crop i[data-h="s"]{left:50%;top:100%;cursor:ns-resize}
+.ie-crop i[data-h="w"]{left:0;top:50%;cursor:ew-resize}.ie-crop i[data-h="e"]{left:100%;top:50%;cursor:ew-resize}
+.ie-tools{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:14px 24px 4px}
+.ie-tools .grp{display:flex;gap:6px}
+.ie-tools label{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2)}
+.ie-tools input[type=range]{width:130px;accent-color:var(--accent)}
+.ie-tools output{min-width:38px;font-variant-numeric:tabular-nums;color:var(--muted);font-size:12px}
+@media (pointer:coarse){.ie-crop i{width:24px;height:24px;margin:-12px 0 0 -12px}}
 @media (pointer:coarse){.imgframe .grip{width:32px;height:32px;left:-16px;bottom:-16px}.imgbar button{padding:8px 11px}}
 .touch-only{display:none !important}
 @media (pointer:coarse){.touch-only{display:grid !important}}
@@ -483,7 +505,21 @@ select.in{width:auto;height:36px}
   </section>
 </div>
 <div class="imgframe" id="imgFrame"><div class="grip" id="imgGrip" title="Drag to resize"></div></div>
-<div class="imgbar" id="imgBar"><span class="pct" id="imgPct"></span><button data-w="25">25%</button><button data-w="50">50%</button><button data-w="75">75%</button><button data-w="100">100%</button><button data-w="0" title="Original size">Original</button></div>
+<div class="imgbar" id="imgBar"><span class="pct" id="imgPct"></span><button data-w="25">25%</button><button data-w="50">50%</button><button data-w="75">75%</button><button data-w="100">100%</button><button data-w="0" title="Original size">Original</button><button data-act="edit" title="Crop, rotate, brightness and contrast">Edit…</button></div>
+<div class="linktip" id="linkTip"><a target="_blank" rel="noopener"></a><span>Ctrl+click to open</span></div>
+<dialog id="imgDlg">
+  <div class="dlg">
+    <header><h2>Edit image</h2><p>Drag the corners or edges to crop.</p></header>
+    <div class="ie-stage" id="ieStage"><div class="ie-wrap" id="ieWrap"><canvas id="ieCanvas"></canvas>
+      <div class="ie-crop" id="ieCrop"><i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i><i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i></div></div></div>
+    <div class="ie-tools">
+      <div class="grp"><button class="btn" id="ieRotL" title="Rotate left">&#x27F2; Rotate left</button><button class="btn" id="ieRotR" title="Rotate right">Rotate right &#x27F3;</button></div>
+      <label>Brightness <input type="range" id="ieBri" min="20" max="200" value="100"><output id="ieBriV">100%</output></label>
+      <label>Contrast <input type="range" id="ieCon" min="20" max="200" value="100"><output id="ieConV">100%</output></label>
+    </div>
+    <footer><button class="btn" id="ieReset">Reset</button><span style="flex:1"></span><button class="btn" id="ieCancel">Cancel</button><button class="btn primary" id="ieApply">Apply</button></footer>
+  </div>
+</dialog>
 <button class="bubble" id="bubble"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/></svg>Add to to-do</button>
 
 <datalist id="projList"></datalist>
@@ -647,7 +683,7 @@ function hydrateImages(root){
 }
 // note HTML -> editor HTML (no request is made for the relative path) and back
 const toEditorHtml = html => String(html || '').replace(/<img\b([^>]*?)\ssrc="(attachments\/[^"]+)"/gi, '<img$1 data-path="$2"');
-function setEditorHtml(html){ const ed = $('#fContent'); hideImgTool(); ed.innerHTML = toEditorHtml(html); hydrateImages(ed); }
+function setEditorHtml(html){ const ed = $('#fContent'); hideImgTool(); ed.innerHTML = toEditorHtml(html); linkify(ed); hydrateImages(ed); }
 function editorHtml(){
   const ed = $('#fContent');
   if (!ed.querySelector('img[data-path]')) return ed.innerHTML;
@@ -753,6 +789,152 @@ function placeImgTool(){
 }
 function showImgTool(img){ selImg = img; $('#imgFrame').classList.add('on'); $('#imgBar').classList.add('on'); placeImgTool(); }
 function hideImgTool(){ selImg = null; $('#imgFrame').classList.remove('on'); $('#imgBar').classList.remove('on'); }
+
+/* --- image editor: crop, rotate, brightness and contrast; the result is saved as a new image file --- */
+const IE = { img: null, bmp: null, rot: 0, crop: null, bri: 100, con: 100, type: 'image/jpeg' };
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+async function openImgEditor(img){
+  if (!img || !img.src || img.classList.contains('missing')) return toast('This image is not loaded yet');
+  let bmp;
+  try { const blob = await (await fetch(img.src)).blob(); bmp = await createImageBitmap(blob); IE.type = blob.type === 'image/png' ? 'image/png' : 'image/jpeg'; }
+  catch (e){ console.warn(e); return toast('This image cannot be edited (it is stored on another website)'); }
+  Object.assign(IE, { img, bmp, rot: 0, crop: { x: 0, y: 0, w: 1, h: 1 }, bri: 100, con: 100 });
+  $('#ieBri').value = 100; $('#ieCon').value = 100;
+  $('#imgDlg').showModal(); drawImgEditor();
+}
+function rotatedSize(){ const { bmp, rot } = IE; return rot % 180 ? [bmp.height, bmp.width] : [bmp.width, bmp.height]; }
+function drawRotated(g, W, H){
+  g.save(); g.translate(W / 2, H / 2); g.rotate(IE.rot * Math.PI / 180);
+  const w = IE.rot % 180 ? H : W, h = IE.rot % 180 ? W : H;
+  g.drawImage(IE.bmp, -w / 2, -h / 2, w, h); g.restore();
+}
+function drawImgEditor(){
+  if (!IE.bmp) return;
+  const [rw, rh] = rotatedSize(), stage = $('#ieStage');
+  const maxW = Math.max(120, stage.clientWidth - 24), maxH = Math.max(160, Math.min(innerHeight * .55, 560));
+  const k = Math.min(1, maxW / rw, maxH / rh), W = Math.max(1, Math.round(rw * k)), H = Math.max(1, Math.round(rh * k));
+  const c = $('#ieCanvas'), dpr = devicePixelRatio || 1;
+  c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); c.style.width = W + 'px'; c.style.height = H + 'px';
+  drawRotated(c.getContext('2d'), c.width, c.height);
+  c.style.filter = `brightness(${IE.bri}%) contrast(${IE.con}%)`;
+  $('#ieBriV').textContent = IE.bri + '%'; $('#ieConV').textContent = IE.con + '%';
+  placeCrop();
+}
+function placeCrop(){
+  const { x, y, w, h } = IE.crop;
+  Object.assign($('#ieCrop').style, { left: x * 100 + '%', top: y * 100 + '%', width: w * 100 + '%', height: h * 100 + '%' });
+}
+function rotateImgEditor(dir){                 // dir: 1 = right (clockwise), -1 = left
+  const { x, y, w, h } = IE.crop;
+  IE.crop = dir > 0 ? { x: 1 - y - h, y: x, w: h, h: w } : { x: y, y: 1 - x - w, w: h, h: w };
+  IE.rot = (IE.rot + (dir > 0 ? 90 : 270)) % 360; drawImgEditor();
+}
+async function applyImgEditor(){
+  const { img, crop, bri, con } = IE, n = cur(); if (!img || !n) return;
+  const [rw, rh] = rotatedSize();
+  const full = document.createElement('canvas'); full.width = rw; full.height = rh;
+  drawRotated(full.getContext('2d'), rw, rh);
+  const sx = Math.round(crop.x * rw), sy = Math.round(crop.y * rh);
+  const sw = Math.max(1, Math.min(rw - sx, Math.round(crop.w * rw))), sh = Math.max(1, Math.min(rh - sy, Math.round(crop.h * rh)));
+  const out = document.createElement('canvas'); out.width = sw; out.height = sh;
+  const g = out.getContext('2d');
+  if (IE.type === 'image/jpeg'){ g.fillStyle = '#fff'; g.fillRect(0, 0, sw, sh); }
+  g.drawImage(full, sx, sy, sw, sh, 0, 0, sw, sh);
+  if (bri !== 100 || con !== 100){              // same maths as the CSS filters used for the preview
+    const d = g.getImageData(0, 0, sw, sh), px = d.data, B = bri / 100, C = con / 100, lut = new Uint8ClampedArray(256);
+    for (let v = 0; v < 256; v++) lut[v] = (v * B - 127.5) * C + 127.5;
+    for (let i = 0; i < px.length; i += 4){ px[i] = lut[px[i]]; px[i + 1] = lut[px[i + 1]]; px[i + 2] = lut[px[i + 2]]; }
+    g.putImageData(d, 0, 0);
+  }
+  const blob = await canvasBlob(out, IE.type, .9);
+  const { path, url } = await storeImage(n.id, new File([blob], 'edited', { type: blob.type }));
+  $('#imgDlg').close();
+  if (state.current !== n.id || !img.isConnected) return;
+  img.src = url; img.dataset.path = path; img.classList.remove('missing');
+  syncContent(); if (selImg === img) placeImgTool();
+}
+function cropDrag(e){
+  const box = e.currentTarget, hd = e.target.dataset.h || 'move';
+  e.preventDefault(); box.setPointerCapture(e.pointerId);
+  const r = $('#ieWrap').getBoundingClientRect(), c0 = { ...IE.crop }, x0 = e.clientX, y0 = e.clientY, M = 0.04;
+  const move = ev => {
+    const dx = (ev.clientX - x0) / r.width, dy = (ev.clientY - y0) / r.height;
+    let x = c0.x, y = c0.y, rt = c0.x + c0.w, bt = c0.y + c0.h;
+    if (hd === 'move'){ x = clamp(x + dx, 0, 1 - c0.w); y = clamp(y + dy, 0, 1 - c0.h); rt = x + c0.w; bt = y + c0.h; }
+    else {
+      if (hd.includes('w')) x = clamp(x + dx, 0, rt - M);
+      if (hd.includes('e')) rt = clamp(rt + dx, x + M, 1);
+      if (hd.includes('n')) y = clamp(y + dy, 0, bt - M);
+      if (hd.includes('s')) bt = clamp(bt + dy, y + M, 1);
+    }
+    IE.crop = { x, y, w: rt - x, h: bt - y }; placeCrop();
+  };
+  const up = () => { box.removeEventListener('pointermove', move); box.removeEventListener('pointerup', up); box.removeEventListener('pointercancel', up); };
+  box.addEventListener('pointermove', move); box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
+}
+
+/* --- links: web addresses (https://…, www.…) and e-mail addresses become links when typed, pasted or opened --- */
+const LINK_RE = /\b(?:https?:\/\/|www\.)[^\s<>"]+|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/gi;
+function trimLink(u){                          // leave out trailing punctuation, and a ")" that has no "(" in the link
+  for (;;){
+    const c = u.slice(-1), open = { ')': '(', ']': '[', '}': '{' }[c];
+    if (/[.,;:!?'"*_]/.test(c) || (open && u.split(open).length < u.split(c).length)) u = u.slice(0, -1);
+    else return u;
+  }
+}
+const linkHref = u => /^https?:\/\//i.test(u) ? u : /^www\./i.test(u) ? 'https://' + u : 'mailto:' + u;
+const linkable = t => !t.parentElement || !t.parentElement.closest('a,code,pre');
+function makeLink(u){ const a = document.createElement('a'); a.href = linkHref(u); a.target = '_blank'; a.rel = 'noopener'; a.textContent = u; return a; }
+function linkMatches(s){
+  const out = []; LINK_RE.lastIndex = 0; let m;
+  while ((m = LINK_RE.exec(s))){ const u = trimLink(m[0]); if (u.length > 4 && !/^(https?:\/\/|www\.)$/i.test(u)) out.push([m.index, u]); LINK_RE.lastIndex = m.index + m[0].length; }
+  return out;
+}
+function linkify(root){                         // returns true if anything changed
+  const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = [];
+  while (tw.nextNode()) if (linkable(tw.currentNode)) nodes.push(tw.currentNode);
+  let changed = false;
+  for (const t of nodes){
+    const s = t.nodeValue, ms = linkMatches(s); if (!ms.length) continue;
+    const parts = []; let last = 0;
+    for (const [i, u] of ms){ if (i > last) parts.push(s.slice(last, i)); parts.push(makeLink(u)); last = i + u.length; }
+    if (last < s.length) parts.push(s.slice(last));
+    t.replaceWith(...parts); changed = true;
+  }
+  return changed;
+}
+function linkifyHtml(html){ const d = document.createElement('template'); d.innerHTML = html; return linkify(d.content) ? d.innerHTML : html; }
+// after a space / Enter: turn the word just before the caret into a link
+function autoLink(ed, typed){
+  const s = getSelection(); if (!s.rangeCount || !s.isCollapsed) return;
+  let node = s.anchorNode, end = s.anchorOffset;
+  if (typed){ if (!node || node.nodeType !== 3) return; end -= typed; }
+  else {                                         // new line: the last text before the caret
+    const r = document.createRange(); r.setStart(ed, 0); r.setEnd(node, end);
+    const tw = document.createTreeWalker(ed, NodeFilter.SHOW_TEXT); let last = null;
+    while (tw.nextNode()){ const t = tw.currentNode; if (t === node || !r.intersectsNode(t)) break; if (t.nodeValue.trim()) last = t; }
+    if (!last) return; node = last; end = last.nodeValue.length;
+  }
+  if (end < 0 || !ed.contains(node) || !linkable(node)) return;
+  const before = node.nodeValue.slice(0, end), w = before.match(/(\S+)\s*$/); if (!w) return;
+  const ms = linkMatches(w[1]); if (!ms.length) return;
+  const [i, u] = ms[ms.length - 1], start = w.index + i;
+  const caret = typed ? s.anchorOffset - (start + u.length) : 0;
+  const r = document.createRange(); r.setStart(node, start); r.setEnd(node, start + u.length);
+  const a = makeLink(u); a.textContent = ''; r.surroundContents(a);
+  if (typed && a.nextSibling && a.nextSibling.nodeType === 3){ const c = document.createRange(); c.setStart(a.nextSibling, clamp(caret, 0, a.nextSibling.length)); c.collapse(true); s.removeAllRanges(); s.addRange(c); }
+  syncContent();
+}
+function placeLinkTip(){
+  const tip = $('#linkTip'), ed = $('#fContent'), s = getSelection();
+  const n = s.rangeCount && s.anchorNode, a = n && (n.nodeType === 1 ? n : n.parentElement)?.closest('a[href]');
+  if (!a || !ed.contains(a) || state.view !== 'notes'){ tip.classList.remove('on'); return; }
+  const l = tip.querySelector('a'); l.href = a.href; l.textContent = a.href.replace(/^mailto:/, '');
+  tip.classList.add('on');
+  const r = a.getBoundingClientRect(), tw = tip.offsetWidth, th = tip.offsetHeight;
+  tip.style.left = clamp(r.left, 8, innerWidth - tw - 8) + 'px';
+  tip.style.top = (r.bottom + 6 + th > innerHeight ? r.top - th - 6 : r.bottom + 6) + 'px';
+}
 
 /* =============================== HTML / text conversion =============================== */
 const ALLOWED = new Set('P BR B STRONG I EM U S STRIKE DEL H2 H3 H4 UL OL LI BLOCKQUOTE A CODE PRE TABLE THEAD TBODY TR TD TH MARK IMG HR SUB SUP SPAN'.split(' '));
@@ -1874,7 +2056,7 @@ function bind(){
   bubble.addEventListener('mousedown', e => e.preventDefault());
   bubble.addEventListener('click', addTodoFromSelection);
   document.addEventListener('selectionchange', debounce(placeBubble, 80));
-  $('#edWrap').addEventListener('scroll', () => { hideBubble(); if (selImg) placeImgTool(); });
+  $('#edWrap').addEventListener('scroll', () => { hideBubble(); $('#linkTip').classList.remove('on'); if (selImg) placeImgTool(); });
   $('#activeFilters').addEventListener('click', e => {
     const b = e.target.closest('.fpill'); if (!b) return;
     const f = state.filter;
@@ -1905,10 +2087,24 @@ function bind(){
     e.preventDefault();
     const imgs = [...e.clipboardData.files].filter(isImageFile);
     if (imgs.length && (!html || !htmlToText(html).trim())){ insertImages(imgs, editorRange()); return; }   // screenshot or copied image
-    if (html){ document.execCommand('insertHTML', false, sanitize(html)); adoptImages(ed); }
-    else if (text.includes('\n')) document.execCommand('insertHTML', false, textToHtml(text));
+    if (html){ document.execCommand('insertHTML', false, linkifyHtml(sanitize(html))); adoptImages(ed); }
+    else if (text.includes('\n')) document.execCommand('insertHTML', false, linkifyHtml(textToHtml(text)));
+    else if (linkMatches(text).length) document.execCommand('insertHTML', false, linkifyHtml(esc(text)));
     else document.execCommand('insertText', false, text);
   });
+  ed.addEventListener('input', e => {           // a web address followed by a space or a new line becomes a link
+    if (e.inputType === 'insertText' && /\s$/.test(e.data || '')) autoLink(ed, e.data.length);
+    else if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') autoLink(ed, 0);
+  });
+  ed.addEventListener('click', e => {           // Ctrl/Cmd+click opens a link
+    const a = e.target.closest('a[href]');
+    if (a && (e.ctrlKey || e.metaKey)){ e.preventDefault(); window.open(a.href, '_blank', 'noopener'); }
+  });
+  const linkCursor = e => ed.classList.toggle('ctrl', e.ctrlKey || e.metaKey);
+  for (const t of ['keydown', 'keyup']) document.addEventListener(t, linkCursor);
+  window.addEventListener('blur', () => ed.classList.remove('ctrl'));
+  document.addEventListener('selectionchange', debounce(placeLinkTip, 60));
+  $('#linkTip').addEventListener('mousedown', e => e.preventDefault());
   ed.addEventListener('click', e => {           // toggle checklist items
     const li = e.target.closest('ul.checklist > li');
     if (li && e.offsetX < 24){ li.classList.toggle('done'); syncContent(); }
@@ -1974,8 +2170,19 @@ function bind(){
   for (const el of [grip, bar]) el.addEventListener('mousedown', e => e.preventDefault());   // keep the image selected
   bar.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || !selImg) return;
+    if (b.dataset.act === 'edit'){ openImgEditor(selImg); return; }
     setImgWidth(selImg, +b.dataset.w); syncContent(); placeImgTool();
   });
+  $('#ieCrop').addEventListener('pointerdown', cropDrag);
+  $('#ieRotL').onclick = () => rotateImgEditor(-1);
+  $('#ieRotR').onclick = () => rotateImgEditor(1);
+  $('#ieBri').oninput = e => { IE.bri = +e.target.value; drawImgEditor(); };
+  $('#ieCon').oninput = e => { IE.con = +e.target.value; drawImgEditor(); };
+  $('#ieReset').onclick = () => { Object.assign(IE, { rot: 0, crop: { x: 0, y: 0, w: 1, h: 1 }, bri: 100, con: 100 }); $('#ieBri').value = $('#ieCon').value = 100; drawImgEditor(); };
+  $('#ieCancel').onclick = () => $('#imgDlg').close();
+  $('#ieApply').onclick = () => applyImgEditor().catch(e => { console.error(e); toast('The image could not be saved'); });
+  $('#imgDlg').addEventListener('close', () => { IE.bmp?.close?.(); IE.bmp = null; IE.img = null; });
+  window.addEventListener('resize', () => { if ($('#imgDlg').open) drawImgEditor(); });
   ed.addEventListener('input', () => { if (selImg) placeImgTool(); });
   ed.addEventListener('load', e => { if (e.target === selImg) placeImgTool(); }, true);
   window.addEventListener('resize', () => { if (selImg) placeImgTool(); });
