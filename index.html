@@ -1428,9 +1428,25 @@ function serializeNote(n){
   if (n.source) fm.source = { name: n.source.name, type: n.source.type || '', size: n.source.size || 0, path: n.source.path || '' };
   if (todos.length) fm.todos = todos;
   const head = Object.entries(fm).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join('\n');
-  const body = (n.html || '').replace(/(<\/(?:p|h\d|ul|ol|li|blockquote|table|tr|pre)>|<hr>)(?!\n)/g, '$1\n');
+  const body = wrapLoose(n.html || '').replace(/(<\/(?:p|h\d|ul|ol|li|blockquote|table|tr|pre)>|<hr>)(?!\n)/g, '$1\n');
   return `---\n${head}\n---\n\n${body.trim()}\n`;
 }
+// text typed straight into the editor stays a bare text node (and Enter can add <div>s): put loose inline content in <p>
+function wrapLoose(html){
+  if (!html || /^\s*<(p|h\d|ul|ol|blockquote|table|pre|hr)[\s>]/i.test(html) && !/<\/?div[\s>]/i.test(html)) return html;
+  const d = new DOMParser().parseFromString(html, 'text/html'), b = d.body;
+  let p = null;
+  for (const n of [...b.childNodes]){
+    if (n.nodeType === 1 && n.tagName === 'DIV' && ![...n.children].some(c => BLOCKY.test(c.tagName))){ rename(n, 'p'); p = null; continue; }
+    if (n.nodeType === 1 && BLOCKY.test(n.tagName)){ p = null; continue; }
+    if (n.nodeType === 3 && !n.textContent.trim() && !p) continue;
+    if (!p){ p = d.createElement('p'); n.before(p); }
+    p.append(n);
+  }
+  return b.innerHTML;
+}
+const looksLikeHtml = s => /^\s*<(p|h\d|ul|ol|div|blockquote|table|pre|hr)[\s>]/i.test(s) ||
+  /<\/(p|div|h\d|ul|ol|li|blockquote|table|pre|strong|em|b|i|u|a|span)>|<(br|hr|img)\b[^>]*>/i.test(s);
 function parseNoteFile(path, raw){
   const text = String(raw).replace(/^﻿/, '').replace(/\r\n?/g, '\n');
   const m = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
@@ -1443,7 +1459,7 @@ function parseNoteFile(path, raw){
     }
   }
   body = body.trim();
-  const html = /^<(p|h\d|ul|ol|div|blockquote|table|pre|hr)[\s>]/i.test(body) ? sanitize(body, true) : textToHtml(body);
+  const html = looksLikeHtml(body) ? sanitize(wrapLoose(body), true) : textToHtml(body);
   const plain = htmlToText(html);
   const fname = path.split('/').pop();
   const id = String(fm.id || 'g' + hashStr(path));
@@ -2020,6 +2036,7 @@ function bind(){
 (async function init(){
   try { const t = localStorage.getItem('mn-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
   bind();
+  try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch {}
   try {
     await DB.open();
     state.notes = (await DB.all('notes')).map(n => ({ tags: [], ...n }));
@@ -2027,6 +2044,10 @@ function bind(){
     const meta = await DB.get('meta', 'sync');
     if (meta) Sync.meta = { ...Sync.meta, ...meta };
     for (const id of Sync.meta.dirty || []) Sync.dirty.set(id, ++Sync.ver);
+    if ((Sync.meta.fmt || 0) < 2){   // notes whose HTML started with plain text were imported as escaped text: fetch them again
+      for (const p of Object.keys(Sync.meta.shas || {})) if (/^notes\//.test(p)) delete Sync.meta.shas[p];
+      Sync.meta.head = null; Sync.meta.fmt = 2; await DB.put('meta', Sync.meta);
+    }
   } catch (e){
     toast('Storage is unavailable in this browser mode — notes will not be saved.', 6000);
     DB.put = DB.del = async () => {}; DB.get = async () => null; DB.all = async () => [];
