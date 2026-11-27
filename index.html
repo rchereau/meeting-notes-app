@@ -124,6 +124,10 @@ svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke
 .panels-hidden .fold .ic-open{display:block}
 .panels-hidden .fold .ic-close{display:none}
 .ed-top .spacer{flex:1}
+.ed-top .ghost{font-size:12px;padding:4px 8px}
+.ed-top .ghost svg,.list-meta .pdfall svg{width:14px;height:14px}
+.list-meta .right{display:inline-flex;gap:2px;align-items:center}
+.print-frame{position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden}
 .saved{display:inline-flex;align-items:center;gap:5px}
 .saved svg{width:13px;height:13px}
 .title-in{width:100%;border:0;outline:0;background:none;font:600 30px/1.2 var(--serif);letter-spacing:-.015em;color:var(--ink);padding:4px 0;margin-bottom:14px}
@@ -423,7 +427,7 @@ select.in{width:auto;height:36px}
         <button class="btn" id="importBtn" title="Import .txt, .md, .docx or .pdf"><svg viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5M5 15v4h14v-4"/></svg>Import</button>
       </div>
       <div class="active-filters" id="activeFilters"></div>
-      <div class="list-meta"><span id="countLbl"></span><button id="sortBtn"></button></div>
+      <div class="list-meta"><span id="countLbl"></span><span class="right"><button class="pdfall" id="pdfAllBtn" title="Export the notes shown in this list as one PDF"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M12 10v7M9 14l3 3 3-3"/></svg>PDF</button><button id="sortBtn"></button></span></div>
     </div>
     <div class="list" id="list"></div>
   </section>
@@ -443,6 +447,7 @@ select.in{width:auto;height:36px}
           <button class="fold" id="panelsBtn" title="Hide side panels (Ctrl+\)"><svg class="ic-close" viewBox="0 0 24 24"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></svg><svg class="ic-open" viewBox="0 0 24 24"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"/></svg></button>
           <button class="btn back" id="backBtn"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Notes</button>
           <span class="spacer"></span>
+          <button class="ghost" id="pdfBtn" title="Export this note as PDF"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M12 10v7M9 14l3 3 3-3"/></svg>PDF</button>
           <span class="saved" id="savedLbl"></span>
         </div>
         <input class="title-in" id="fTitle" placeholder="Untitled meeting" autocomplete="off">
@@ -1897,6 +1902,69 @@ async function connectGh(){
   toast(Sync.error ? 'Connected, but sync failed: ' + Sync.error : `Synced with ${repo}`, 4000);
 }
 
+/* =============================== PDF export ===============================
+   Builds a print-styled copy of the notes in a hidden frame and opens the print dialog,
+   where "Save as PDF" gives a PDF with selectable text. Images are embedded as data URLs. */
+async function exportPdf(notes){
+  const open = document.body.classList.contains('has-note') ? state.current : null;
+  toast(notes.length > 1 ? `Preparing ${notes.length} notes…` : 'Preparing PDF…', 15000);
+  const fmtDate = s => parseISO(s).toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+  const parts = [];
+  for (const n of notes){
+    const box = document.createElement('div');
+    box.innerHTML = n.id === open ? editorHtml() : (n.html || '');
+    for (const img of box.querySelectorAll('img')){
+      const p = img.getAttribute('src') || '';
+      if (!IMG_RE.test(p)) continue;
+      let url = null;
+      try { const rec = await DB.get('files', 'img:' + p); if (rec) url = await blobToDataURL(rec.blob);
+            else { const u = await imageURL(p); if (u) url = await blobToDataURL(await (await fetch(u)).blob()); } } catch {}
+      if (url) img.src = url; else img.replaceWith(Object.assign(document.createElement('p'), { className: 'miss', textContent: '[image not available]' }));
+    }
+    const meta = [fmtDate(n.date), n.project, n.type].filter(Boolean).map(esc).join(' · ');
+    const tags = n.tags?.length ? `<div class="tags">${n.tags.map(t => '#' + esc(t)).join('  ')}</div>` : '';
+    parts.push(`<article><h1>${esc(n.title || 'Untitled meeting')}</h1><div class="meta">${meta}</div>${tags}<div class="content">${box.innerHTML}</div></article>`);
+  }
+  const name = notes.length === 1
+    ? `${notes[0].date} ${notes[0].title || 'Untitled meeting'}`.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 120)
+    : `meeting-notes-${todayISO()}`;
+  const css = `
+    @page{margin:18mm 16mm}
+    *{box-sizing:border-box}
+    body{margin:0;font:11pt/1.55 "Inter",system-ui,"Segoe UI",sans-serif;color:#222;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    article+article{break-before:page}
+    h1{font:600 20pt/1.2 "Fraunces",Georgia,serif;margin:0 0 6px;color:#111}
+    .meta{color:#666;font-size:10pt}
+    .tags{color:#2f6f68;font-size:9.5pt;margin-top:3px}
+    .content{border-top:1px solid #ddd;margin-top:12px;padding-top:12px}
+    .content::after{content:"";display:block;clear:both}
+    h2,h3,h4{font-family:"Fraunces",Georgia,serif;color:#111;font-weight:600;line-height:1.3;margin:1.2em 0 .4em;break-after:avoid}
+    h2{font-size:15pt}h3{font-size:13pt}h4{font-size:11.5pt}
+    p{margin:0 0 .6em} ul,ol{padding-left:1.4em;margin:0 0 .7em} li{margin:.1em 0}
+    blockquote{margin:.7em 0;padding:.1em 0 .1em 12px;border-left:3px solid #2f6f68;color:#555}
+    a{color:#2f6f68}
+    mark{background:#fbe7a1;color:inherit;padding:0 2px;border-radius:2px}
+    code{font-family:Consolas,monospace;font-size:.9em;background:#f1efe9;padding:1px 4px;border-radius:4px}
+    table{border-collapse:collapse;margin:.7em 0;width:100%;break-inside:avoid}
+    td,th{border:1px solid #ccc;padding:5px 8px;text-align:left;vertical-align:top}
+    img{max-width:100%;height:auto;border-radius:6px;float:right;clear:right;margin:3px 0 8px 14px;break-inside:avoid}
+    h2,h3,h4,hr{clear:right}
+    .miss{color:#999;font-style:italic}`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(name)}</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Fraunces:opsz,wght@9..144,500;9..144,600&display=swap" rel="stylesheet">
+    <style>${css}</style></head><body>${parts.join('')}</body></html>`;
+  document.querySelector('.print-frame')?.remove();
+  const fr = document.createElement('iframe'); fr.className = 'print-frame'; document.body.appendChild(fr);
+  const doc = fr.contentDocument; doc.open(); doc.write(html); doc.close();
+  await new Promise(r => fr.contentWindow.document.readyState === 'complete' ? r() : fr.onload = r);
+  await Promise.race([Promise.all([doc.fonts?.ready, ...[...doc.images].map(i => i.decode?.().catch(() => {}))]), new Promise(r => setTimeout(r, 3000))]);
+  $('#toast').classList.remove('on');
+  // Chrome/Edge use the top document's title as the default PDF file name
+  const t = document.title; document.title = name;
+  fr.contentWindow.focus(); fr.contentWindow.print();
+  setTimeout(() => { document.title = t; }, 1000);
+}
+
 /* =============================== backup =============================== */
 const blobToDataURL = b => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); });
 async function exportAll(){
@@ -1941,6 +2009,12 @@ function bind(){
   $('#importBtn').onclick = $('#importBtn2').onclick = () => $('#fileIn').click();
   $('#fileIn').onchange = e => { handleFiles(e.target.files); e.target.value = ''; };
   $('#exportBtn').onclick = exportAll;
+  $('#pdfBtn').onclick = () => { const n = cur(); if (n) exportPdf([n]); };
+  $('#pdfAllBtn').onclick = () => {
+    const notes = visibleNotes(); if (!notes.length){ toast('No notes to export'); return; }
+    if (notes.length > 1 && !confirm(`Export the ${notes.length} notes in this list into one PDF?`)) return;
+    exportPdf(notes);
+  };
   $('#ghBtn').onclick = openGhDialog;
   $('#syncBtn').onclick = () => Sync.cfg && !Sync.error ? sync() : openGhDialog();
   $('#syncBtn').onkeydown = e => { if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); $('#syncBtn').click(); } };
