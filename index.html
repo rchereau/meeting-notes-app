@@ -1710,6 +1710,8 @@ async function mergeGeneral(remote){
 }
 
 /* --- pull / push --- */
+// heads we moved past: if GitHub briefly answers with one of them again (replica lag), it must not be pulled as "new"
+function rememberHead(){ if (Sync.meta.head) Sync.meta.heads = [Sync.meta.head, ...(Sync.meta.heads || []).filter(h => h !== Sync.meta.head)].slice(0, 30); }
 async function ghHead(){
   const ref = `/git/ref/heads/${Sync.cfg.branch}`;
   try { return (await gh('GET', ref)).object.sha; }
@@ -1723,6 +1725,7 @@ async function ghHead(){
 async function pull(){
   const head = await ghHead();
   if (head === Sync.meta.head) return;
+  if (Sync.meta.head && (Sync.meta.heads || []).includes(head)) return;   // GitHub briefly served an older head we already had: nothing new
   const commit = await gh('GET', `/git/commits/${head}`);
   const tree = await gh('GET', `/git/trees/${commit.tree.sha}?recursive=1`);
   const shas = {}; for (const e of tree.tree) if (e.type === 'blob') shas[e.path] = e.sha;
@@ -1736,6 +1739,8 @@ async function pull(){
     const local = state.notes.find(n => n.id === note.id);
     if (local && Sync.dirty.has(local.id)){
       if (local.baseSha === shas[p]) continue;
+      // the remote file is a version this PC pushed itself (e.g. the push reached GitHub but its reply was lost): not a conflict
+      if ((local.sent || []).includes(shas[p])){ local.path = p; local.baseSha = shas[p]; await DB.put('notes', local); continue; }
       if (serializeNote(local).trim() === raw.replace(/\r\n?/g, '\n').trim()){ local.path = p; local.baseSha = shas[p]; Sync.dirty.delete(local.id); await DB.put('notes', local); continue; }
       // edited here AND elsewhere: keep this PC's version, save the other one as a copy
       const oldId = note.id; note.id = uid(); note.title += ' (version from another PC)'; delete note.path; delete note.baseSha;
@@ -1753,6 +1758,7 @@ async function pull(){
   if (shas['todos.json'] && shas['todos.json'] !== old['todos.json']){
     try { await mergeGeneral(JSON.parse(utf8FromB64((await gh('GET', `/git/blobs/${shas['todos.json']}`)).content) || '[]')); changedIds.add('*'); } catch {}
   }
+  rememberHead();
   Object.assign(Sync.meta, { head, tree: commit.tree.sha, shas });
   await saveMeta();
   if (changedIds.size || conflicts){
@@ -1798,6 +1804,8 @@ async function push(){
     if (n.path && n.path !== p && shas[n.path]) changes.push({ path: n.path, mode: '100644', type: 'blob', sha: null });
     const sha = await blob(serializeNote(n));
     changes.push({ path: p, mode: '100644', type: 'blob', sha }); written[p] = sha;
+    n.sent = [sha, ...(n.sent || []).filter(s => s !== sha)].slice(0, 10);   // recorded before the commit, so a lost reply can't turn our own push into a "conflict"
+    await DB.put('notes', n);
     moved.push([n, p, sha]);
   }
   for (const p of deleted) if (shas[p] && !written[p]) changes.push({ path: p, mode: '100644', type: 'blob', sha: null });
@@ -1825,6 +1833,7 @@ async function push(){
   const tree = await gh('POST', '/git/trees', { base_tree: Sync.meta.tree, tree: real });
   const commit = await gh('POST', '/git/commits', { message: (parts.join('; ') || 'update notes').replace(/^./, c => c.toUpperCase()), tree: tree.sha, parents: [Sync.meta.head] });
   await gh('PATCH', `/git/refs/heads/${Sync.cfg.branch}`, { sha: commit.sha, force: false });
+  rememberHead();
   Object.assign(Sync.meta, { head: commit.sha, tree: tree.sha });
   for (const c of real){ if (c.sha) shas[c.path] = c.sha; else delete shas[c.path]; }
   for (const [n, p, sha] of moved){ n.path = p; n.baseSha = sha; await DB.put('notes', n); }
@@ -1892,7 +1901,7 @@ async function connectGh(){
   catch (e){ msg.className = 'err'; msg.textContent = e.message; Sync.cfg = prev; return; }
   if (Sync.meta.repo !== `${repo}#${branch}`){
     // new destination: start from a clean slate and upload everything that only exists here
-    Object.assign(Sync.meta, { repo: `${repo}#${branch}`, head: null, tree: null, shas: {}, deleted: [] });
+    Object.assign(Sync.meta, { repo: `${repo}#${branch}`, head: null, heads: [], tree: null, shas: {}, deleted: [] });
     for (const n of state.notes){ delete n.path; delete n.baseSha; await DB.put('notes', n); Sync.dirty.set(n.id, ++Sync.ver); }
     if (state.todos.some(isGeneral)){ Sync.meta.generalDirty = true; Sync.generalVer++; }
   }
@@ -2327,7 +2336,7 @@ function bind(){
     for (const id of Sync.meta.dirty || []) Sync.dirty.set(id, ++Sync.ver);
     if ((Sync.meta.fmt || 0) < 2){   // notes whose HTML started with plain text were imported as escaped text: fetch them again
       for (const p of Object.keys(Sync.meta.shas || {})) if (/^notes\//.test(p)) delete Sync.meta.shas[p];
-      Sync.meta.head = null; Sync.meta.fmt = 2; await DB.put('meta', Sync.meta);
+      Sync.meta.head = null; Sync.meta.heads = []; Sync.meta.fmt = 2; await DB.put('meta', Sync.meta);
     }
   } catch (e){
     toast('Storage is unavailable in this browser mode — notes will not be saved.', 6000);
